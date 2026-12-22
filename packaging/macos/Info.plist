@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>app.barnacle.Barnacle</string>
+	<key>CFBundleName</key>
+	<string>Barnacle</string>
+	<key>CFBundleDisplayName</key>
+	<string>Barnacle</string>
+	<key>CFBundleExecutable</key>
+	<string>barnacle</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>uk</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Barnacle записує файли на вставлені флешки та перевіряє записане.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Barnacle читає вибрані файли, щоб записати їх на флешки.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Barnacle читає вибрані файли, щоб записати їх на флешки.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Barnacle читає вибрані файли, щоб записати їх на флешки.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Barnacle читає вибрані файли з мережевої папки, щоб записати їх на флешки.</string>
+</dict>
+</plist>

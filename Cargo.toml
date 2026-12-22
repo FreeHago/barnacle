@@ -1,0 +1,43 @@
+[package]
+name = "barnacle"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit", "wayland", "x11"] }
+fatfs = "0.3.6"
+pollster = "1"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+plist = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Foundation",
+  "Win32_Media_Audio", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl",
+  "Win32_System_SystemInformation",
+] }
+
+[build-dependencies]
+embed-manifest = "1.5"
+
+[dev-dependencies]
+plist = "1"
+
+# Fixed the "." and ".." entries in folders, look for BARNACLE in vendor/fatfs
+[patch.crates-io]
+fatfs = { path = "vendor/fatfs" }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = true
