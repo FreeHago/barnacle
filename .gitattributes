@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+
+# Not counted in the language statistics on GitHub
+vendor/** linguist-vendored
+mockup/** linguist-documentation

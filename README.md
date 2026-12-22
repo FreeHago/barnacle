@@ -1,6 +1,14 @@
 # Barnacle
 
+[![Tests](https://github.com/FreeHago/barnacle/actions/workflows/tests.yml/badge.svg)](https://github.com/FreeHago/barnacle/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/FreeHago/barnacle)](https://github.com/FreeHago/barnacle/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Швидкий запис флешок партіями: вставив, дочекався зеленого, витягнув, вставив наступну.
+
+![Вікно Barnacle під час запису](docs/screenshot.png)
+
+*Скриншот з імітацією флешок, справжні пишуться повільніше.*
 
 ## Встановлення
 
@@ -81,3 +89,7 @@ USB-флешки напряму, тож на спільному комп'юте�
 - `src/platform/`: пошук USB-дисків, прямий доступ, виймання
 - `src/main.rs`: вікно
 - `vendor/fatfs`: бібліотека fatfs 0.3.6 з двома виправленнями, позначеними `BARNACLE`
+
+## Ліцензія
+
+[MIT](LICENSE). Бібліотека `vendor/fatfs` має [власну ліцензію MIT](vendor/fatfs/LICENSE.txt).

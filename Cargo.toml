@@ -2,6 +2,10 @@
 name = "barnacle"
 version = "0.1.0"
 edition = "2024"
+description = "Mass writing of USB sticks and SD cards on macOS and Windows"
+license = "MIT"
+repository = "https://github.com/FreeHago/barnacle"
+publish = false
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

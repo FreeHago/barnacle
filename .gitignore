@@ -1,3 +1,39 @@
-target/
-dist/
+# Build output
+/target/
+/dist/
+**/*.rs.bk
+*.pdb
+
+# Logs and local settings
+*.log
+*.log.old
+.env
+.env.*
+
+# Signing keys and certificates must never be committed
+*.p12
+*.pfx
+*.p8
+*.pem
+*.key
+*.cer
+*.mobileprovision
+
+# Disk images used in tests
+*.img
+
+# Operating systems
 .DS_Store
+._*
+Thumbs.db
+desktop.ini
+
+# Editors
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+
+# Local assistant settings
+.claude/
