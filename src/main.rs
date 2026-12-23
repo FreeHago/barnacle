@@ -9,7 +9,7 @@ use eframe::egui::{
     Modal, Panel, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::Arc;
 use std::time::Duration;
@@ -143,10 +143,28 @@ fn save_settings(settings: &Settings) {
 }
 
 fn megabytes(bytes: u64) -> String {
+    if bytes < 100_000 {
+        return format!("{} КБ", bytes.div_ceil(1000)); // "0,0 МБ" looks like an empty file
+    }
     format!("{:.1} МБ", bytes as f64 / 1e6).replace('.', ",")
 }
 
-type Measured = Result<(usize, u64), String>;
+/// "1 файл", "3 файли", "5 файлів".
+fn count_files(n: usize) -> String {
+    let word = match (n % 10, n % 100) {
+        (_, 11..=14) => "файлів",
+        (1, _) => "файл",
+        (2..=4, _) => "файли",
+        _ => "файлів",
+    };
+    format!("{n} {word}")
+}
+
+struct Measured {
+    dir: bool,
+    /// Number of files and their size.
+    size: Result<(usize, u64), String>,
+}
 type Channel<T> = (Sender<T>, Receiver<T>);
 
 #[derive(Clone, Copy)]
@@ -241,7 +259,7 @@ impl App {
     fn measure(&self, ctx: &egui::Context, path: PathBuf) {
         let (tx, ctx) = (self.measured.0.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = source::measure(&path).map_err(|e| e.to_string());
+            let result = Measured { dir: path.is_dir(), size: source::measure(&path).map_err(|e| e.to_string()) };
             let _ = tx.send((path, result));
             ctx.request_repaint();
         });
@@ -262,6 +280,9 @@ impl App {
                     Phase::Idle if self.settings.mode == Mode::Write => {
                         ("Усе на вставлених флешках буде стерто.", "Почати")
                     }
+                    Phase::Idle if self.settings.mode == Mode::Add => {
+                        ("Файли з такими самими назвами буде перезаписано, решта лишиться.", "Почати")
+                    }
                     Phase::Idle => ("Файли, що не збігаються, замінюються без запиту.", "Почати"),
                     Phase::Preparing => ("Читаю файли й готую доступ до флешок.", "Готую…"),
                     Phase::Running => ("Вставляй флешки, усе починається саме.", "Зупинити"),
@@ -280,7 +301,7 @@ impl App {
                 if ui.add_enabled_ui(enabled, |ui| ui.add_sized(size, button)).inner.clicked() {
                     match (idle, self.settings.mode) {
                         (true, Mode::Write) => self.confirm = true,
-                        (true, Mode::Fix) => self.start(),
+                        (true, Mode::Add | Mode::Fix) => self.start(),
                         _ => self.batch.stop(),
                     }
                 }
@@ -300,64 +321,62 @@ impl App {
     }
 
     fn sources(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Правильні файли").font(bold(17.0)));
         let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Правильні файли").font(bold(17.0)));
+            if self.settings.sources.len() > 1 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Очистити").on_hover_text("Прибрати все зі списку. Самі файли лишаться").clicked() {
+                        self.settings.sources.clear();
+                        self.sizes.clear();
+                    }
+                });
+            }
+        });
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let zone = egui::Frame::new().inner_margin(12.0).show(ui, |ui| {
             // Windows does not let files be dragged into a program with administrator rights.
-            let text = if cfg!(windows) { "Обери файли або папку" } else { "Перетягни сюди файли або папку" };
+            let text = if cfg!(windows) { "Що записувати на флешки:" } else { "Перетягни сюди або додай:" };
             ui.vertical_centered(|ui| ui.label(RichText::new(text).size(14.0)));
             ui.spacing_mut().button_padding.x = 4.0;
             ui.columns(3, |c| {
-                let size = vec2(c[0].available_width(), 36.0);
-                if c[0].add_sized(size, Button::new("Файли")).clicked() {
-                    self.pick(&ctx, Pick::Files);
-                }
-                if c[1].add_sized(size, Button::new("Папка")).clicked() {
-                    self.pick(&ctx, Pick::Folder);
-                }
-                if c[2].add_sized(size, Button::new("Флешка")).clicked() {
-                    self.pick(&ctx, Pick::Stick);
+                let size = vec2(c[0].available_width(), 40.0);
+                for (ui, (text, hint, what)) in c.iter_mut().zip([
+                    ("+ Файли", "Додати один або кілька файлів", Pick::Files),
+                    ("+ Папка", "Додати папку з усім, що в ній", Pick::Folder),
+                    ("+ Флешка", "Взяти файли з флешки-зразка", Pick::Stick),
+                ]) {
+                    if ui.add_sized(size, Button::new(text)).on_hover_text(hint).clicked() {
+                        self.pick(&ctx, what);
+                    }
                 }
             });
         });
         dashed(ui.painter(), zone.response.rect, if hovering { YELLOW } else { DASH });
+
         let mut remove = None;
-        let (mut files, mut bytes) = (0, 0);
-        for (i, path) in self.settings.sources.iter().enumerate() {
-            ui.horizontal(|ui| {
-                let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(Button::new("✕").frame(false)).on_hover_text("Прибрати").clicked() {
-                        remove = Some(i);
-                    }
-                    match self.sizes.get(path) {
-                        Some(Ok((n, size))) => {
-                            files += n;
-                            bytes += size;
-                            ui.label(RichText::new(megabytes(*size)).color(MUTED));
-                        }
-                        Some(Err(e)) => {
-                            ui.label(RichText::new("недоступно").color(RED_TEXT)).on_hover_text(e);
-                        }
-                        None => {
-                            ui.spinner();
-                        }
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(name).truncate()).on_hover_text(path.display().to_string());
-                    });
-                });
-            });
-        }
+        // A long list scrolls on its own and does not push the modes off the screen.
+        // The height cuts the fourth card, so it is clear that there is more below.
+        let long = self.settings.sources.len() > 4;
+        ScrollArea::vertical().id_salt("sources").max_height(if long { 225.0 } else { f32::INFINITY }).show(ui, |ui| {
+            if long {
+                ui.set_max_width(ui.available_width() - 14.0);
+            }
+            for (i, path) in self.settings.sources.iter().enumerate() {
+                if source_card(ui, path, self.sizes.get(path)) {
+                    remove = Some(i);
+                }
+            }
+        });
         if let Some(i) = remove {
             let path = self.settings.sources.remove(i);
             self.sizes.remove(&path);
         }
+        let known = || self.settings.sources.iter().filter_map(|p| self.sizes.get(p)?.size.as_ref().ok());
+        let (files, bytes) = known().fold((0, 0), |(n, s), (files, size)| (n + files, s + size));
         if files > 0 {
-            ui.separator();
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Файлів: {files}")).font(bold(15.0)));
+                ui.label(RichText::new(format!("Разом: {}", count_files(files))).font(bold(15.0)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(megabytes(bytes)).font(bold(15.0)))
                 });
@@ -369,6 +388,7 @@ impl App {
         ui.label(RichText::new("Що робити з флешкою").font(bold(17.0)));
         for (mode, title, hint) in [
             (Mode::Write, "Стерти й записати", "Форматує у FAT32"),
+            (Mode::Add, "Просто записати", "Без форматування, інші файли лишаються"),
             (Mode::Fix, "Порівняти й виправити", "Замінює лише файли, що не збігаються"),
         ] {
             let on = self.settings.mode == mode;
@@ -473,7 +493,7 @@ impl App {
                 });
                 ui.add_space(26.0);
             };
-            if written > 0 || self.settings.mode == Mode::Write {
+            if written > 0 || self.settings.mode != Mode::Fix {
                 stat(written, "готово", GREEN_TEXT);
             } else {
                 stat(matched, "збіглося", GREEN_TEXT);
@@ -551,7 +571,10 @@ impl App {
     fn console(&mut self, ui: &mut Ui) {
         let lines = console::lines();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Консоль").font(bold(17.0)));
+            // In the narrowest console the buttons need all the space.
+            if ui.available_width() > 290.0 {
+                ui.label(RichText::new("Консоль").font(bold(17.0)));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Сховати").clicked() {
                     self.settings.console = false;
@@ -609,6 +632,58 @@ impl App {
     }
 }
 
+/// One added file or folder. Returns `true` if it should be removed from the list.
+fn source_card(ui: &mut Ui, path: &Path, measured: Option<&Measured>) -> bool {
+    let frame = egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(8.0);
+    frame.inner_margin(Margin { left: 10, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
+        let size = vec2(ui.available_width(), 38.0);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let button = Button::new(RichText::new("Видалити").size(14.0).color(RED_TEXT));
+            let removed = ui.add(button).on_hover_text("Прибрати зі списку. Сам файл лишиться на місці").clicked();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let (icon, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                source_icon(ui.painter(), icon, measured.is_some_and(|m| m.dir));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().interact_size.y = 18.0;
+                    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
+                    ui.add(egui::Label::new(name).truncate()).on_hover_text(path.display().to_string());
+                    let (text, color) = match measured {
+                        None => ("Рахую…".into(), MUTED),
+                        Some(Measured { size: Err(_), .. }) => ("Недоступно".into(), RED_TEXT),
+                        Some(Measured { size: Ok((n, size)), dir: true }) => {
+                            (format!("{}, {}", count_files(*n), megabytes(*size)), MUTED)
+                        }
+                        Some(Measured { size: Ok((_, size)), dir: false }) => (megabytes(*size), MUTED),
+                    };
+                    let line = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).truncate());
+                    if let Some(Measured { size: Err(e), .. }) = measured {
+                        line.on_hover_text(e);
+                    }
+                });
+            });
+            removed
+        })
+        .inner
+    })
+    .inner
+}
+
+/// Drawn by hand: fonts of different systems do not have the same symbols.
+fn source_icon(painter: &egui::Painter, rect: Rect, dir: bool) {
+    if dir {
+        let body = Rect::from_min_max(rect.min + vec2(1.0, 6.0), rect.max - vec2(1.0, 3.0));
+        painter.rect_filled(Rect::from_min_size(rect.min + vec2(1.0, 3.0), vec2(9.0, 6.0)), 2.0, YELLOW_DIM);
+        painter.rect_filled(body, 2.0, YELLOW);
+    } else {
+        let page = rect.shrink2(vec2(3.0, 1.0));
+        painter.rect_filled(page, 2.0, INK);
+        for y in [6.0, 10.0, 14.0] {
+            painter.hline(page.left() + 3.0..=page.right() - 3.0, page.top() + y, Stroke::new(1.5, DASH));
+        }
+    }
+}
+
 /// One line of text; the font shrinks until the line fits.
 fn fit(painter: &egui::Painter, text: &str, mut font: FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
     loop {
@@ -660,13 +735,13 @@ fn tile(ui: &mut Ui, rect: Rect, index: usize, slot: &Slot, phase: Phase, ports:
         }
         // Briefly green first: all is well. Then blue: the disk is ejected, waiting for it to be pulled out.
         State::Done { title, hint, ejected: Some(at), .. } if at.elapsed() >= GREEN_TIME => {
-            (Some(blink(BLUE, BLUE_SOFT, 1.0)), PULL_OUT.into(), format!("✔ {title}. {hint}"))
+            (Some(blink(BLUE, BLUE_SOFT, 1.0)), PULL_OUT.into(), format!("{title}. {hint}"))
         }
         State::Done { title, hint, ejected, .. } => {
             let hint = if ejected.is_some() { hint.clone() } else { format!("Вийми через систему. {hint}") };
-            (Some(blink(GREEN, GREEN_DIM, 1.0)), format!("✔ {title}"), hint)
+            (Some(blink(GREEN, GREEN_DIM, 1.0)), title.to_string(), hint)
         }
-        State::Failed(reason) => (Some(blink(RED, RED_DIM, 0.7)), "✖ Помилка".into(), reason.clone()),
+        State::Failed(reason) => (Some(blink(RED, RED_DIM, 0.7)), "Помилка".into(), reason.clone()),
     };
     if fill.is_none() {
         ui.ctx().animate_value_with_time(Id::unique(("fill", index)), 0.0, 0.0);

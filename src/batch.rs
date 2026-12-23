@@ -30,7 +30,11 @@ const LOG_LIMIT: usize = 1000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Mode {
+    /// Format, then write.
     Write,
+    /// Write next to what is already there.
+    Add,
+    /// Compare and replace what differs.
     Fix,
 }
 
@@ -417,6 +421,7 @@ impl Batch {
         self.lock().phase = Phase::Running;
         console::good(match job.settings.mode {
             Mode::Write => "Готово до роботи: нові флешки буде стерто й записано",
+            Mode::Add => "Готово до роботи: на нові флешки буде записано файли, решта на них лишиться",
             Mode::Fix => "Готово до роботи: нові флешки буде порівняно й виправлено",
         });
 
@@ -702,12 +707,14 @@ impl Task {
         let outcome = match settings.mode {
             Mode::Write => {
                 let image = self.job.image(self.drive.size)?;
-                let verify = self.number.is_multiple_of(settings.verify_every); // always false for 0
-                let written = if verify { 0.7 } else { 1.0 };
-                speed = self.store(&mut *dev, "Записую", &image, 0.0..written)?;
-                if verify {
-                    self.check(&mut *dev, &image, written..1.0)?;
-                }
+                speed = self.store_checked(&mut *dev, &image, 0.0)?;
+                Outcome::Written
+            }
+            Mode::Add => {
+                self.say("дивлюся, що вже є на флешці");
+                let report = self.reporter("Читаю", self.job.source.bytes(), 0.0..0.1, false);
+                let blocks = fat::add(&mut *dev, self.drive.size, &self.job.source, report).map_err(explain_damage)?;
+                speed = self.store_checked(&mut *dev, &blocks, 0.1)?;
                 Outcome::Written
             }
             Mode::Fix => {
@@ -743,6 +750,17 @@ impl Task {
                 false
             }
         }
+    }
+
+    /// Writes and, if the settings ask for it, verifies. Progress goes from `from` to 1.
+    fn store_checked(&self, dev: &mut dyn disk::Device, blocks: &Blocks, from: f32) -> io::Result<Option<(Grade, f64)>> {
+        let verify = self.number.is_multiple_of(self.job.settings.verify_every); // always false for 0
+        let written = if verify { 0.7 } else { 1.0 };
+        let speed = self.store(dev, "Записую", blocks, from..written)?;
+        if verify {
+            self.check(dev, blocks, written..1.0)?;
+        }
+        Ok(speed)
     }
 
     fn store(

@@ -326,7 +326,7 @@ fn whole_batch() {
     fs::rename(&a, &a2).unwrap();
     fs::rename(&b, &b2).unwrap();
     run("mdel", &["-i", &format!("{}@@1M", b2.display()), "::Чай.bin"]);
-    batch.start(Settings { mode: Mode::Fix, ..settings });
+    batch.start(Settings { mode: Mode::Fix, ..settings.clone() });
     wait(&batch, "старт", |s| s.phase == Phase::Running);
     fs::rename(&a2, &a).unwrap();
     fs::rename(&b2, &b).unwrap();
@@ -335,6 +335,70 @@ fn whole_batch() {
     check(&b, &good, &work);
     batch.stop();
     wait(&batch, "кінець", |s| s.phase == Phase::Idle);
+
+    // Plain writing: a file missing from the stick comes back, a foreign one stays.
+    fs::rename(&b, &b2).unwrap();
+    let part = format!("{}@@1M", b2.display());
+    run("mdel", &["-i", &part, "::Чай.bin"]);
+    run("mcopy", &["-i", &part, "/etc/hostname", "::чужий.txt"]);
+    batch.start(Settings { mode: Mode::Add, ..settings });
+    wait(&batch, "старт", |s| s.phase == Phase::Running);
+    fs::rename(&b2, &b).unwrap();
+    wait(&batch, "b записано", |s| matches!(state(s, "b"), State::Done { title: "Готово", .. }));
+    let part = format!("{}@@1M", b.display());
+    run("mdir", &["-i", &part, "::чужий.txt"]);
+    run("mdel", &["-i", &part, "::чужий.txt"]);
+    check(&b, &good, &work);
+    batch.stop();
+    wait(&batch, "кінець", |s| s.phase == Phase::Idle);
+}
+
+#[test]
+fn adding_keeps_other_files_and_overwrites_same_names() {
+    let work = dir("add");
+    let file = |path: &str, data: Vec<u8>| SourceFile { path: path.into(), data: data.into() };
+    let old = Source {
+        dirs: vec!["Фото".into()],
+        files: vec![
+            file("Фото/моє.jpg", bytes(700_000, 1)),
+            file("Фото/спільне.jpg", bytes(900_000, 2)),
+            file("ПРАЙС.txt", bytes(50_000, 3)),
+            file(".DS_Store", b"junk".to_vec()),
+        ],
+    };
+    let new = Source {
+        dirs: vec!["Фото".into(), "Нова".into()],
+        files: vec![
+            file("Фото/спільне.jpg", bytes(1_200_000, 4)),
+            file("прайс.txt", bytes(10, 5)),
+            file("Нова/ще.bin", bytes(2_000_000, 6)),
+        ],
+    };
+    let path = work.join("a.img");
+    let mut dev = disk(&path, GB);
+    disk::write(&mut dev, &fat::build(GB, "X", &old).unwrap(), |_| {}).unwrap();
+    // Twice: writing over its own result must work too.
+    for _ in 0..2 {
+        let blocks = fat::add(&mut dev, GB, &new, |_| {}).unwrap();
+        assert!(!blocks.is_empty());
+        disk::write(&mut dev, &blocks, |_| {}).unwrap();
+        assert!(disk::verify(&mut dev, &blocks, |_| {}).unwrap());
+        let mut all = vec![file("Фото/моє.jpg", bytes(700_000, 1))];
+        all.extend(new.files.iter().map(|f| file(&f.path, f.data.to_vec())));
+        check(&path, &Source { dirs: vec![], files: all }, &work);
+    }
+    let listing = run("mdir", &["-a", "-b", "-i", &format!("{}@@1M", path.display()), "::"]);
+    assert!(!listing.contains(".DS_Store"), "{listing}");
+
+    // A folder in place of a file is not cleared: the files in it were promised to stay.
+    let clash = Source { dirs: vec![], files: vec![file("Фото", b"x".to_vec())] };
+    assert!(fat::add(&mut dev, GB, &clash, |_| {}).unwrap_err().to_string().contains("вже є папка"));
+    let clash = Source { dirs: vec!["прайс.txt".into()], files: vec![file("прайс.txt/a", b"x".to_vec())] };
+    assert!(fat::add(&mut dev, GB, &clash, |_| {}).unwrap_err().to_string().contains("вже є файл"));
+
+    // An unformatted stick is refused, not erased.
+    let mut empty = disk(&work.join("b.img"), GB);
+    assert!(fat::add(&mut empty, GB, &new, |_| {}).unwrap_err().to_string().contains("FAT32"));
 }
 
 /// What daily work needs: 50 MB, 20 files, a 16 GB stick.

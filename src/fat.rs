@@ -167,6 +167,31 @@ pub fn compare(
     source: &Source,
     delete_extra: bool,
     quick: bool,
+    progress: impl FnMut(u64),
+) -> io::Result<(Changes, Blocks)> {
+    update(dev, size, source, delete_extra, if quick { Check::Quick } else { Check::Full }, progress)
+}
+
+/// Adds the files to what is already on the stick. A file with the same name is
+/// overwritten without comparing, everything else stays. Writes nothing by itself, like `compare`.
+pub fn add(dev: &mut dyn Device, size: u64, source: &Source, progress: impl FnMut(u64)) -> io::Result<Blocks> {
+    Ok(update(dev, size, source, false, Check::Overwrite, progress)?.1)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Full,
+    Quick,
+    /// Treat every file as different.
+    Overwrite,
+}
+
+fn update(
+    dev: &mut dyn Device,
+    size: u64,
+    source: &Source,
+    delete_extra: bool,
+    check: Check,
     mut progress: impl FnMut(u64),
 ) -> io::Result<(Changes, Blocks)> {
     let (start, len) = find_partition(dev, size)?;
@@ -192,6 +217,9 @@ pub fn compare(
             for dir in &source.dirs {
                 match present.get(&key(dir)) {
                     Some(entry) if entry.is_dir() => {}
+                    Some(_) if check == Check::Overwrite => {
+                        return Err(io::Error::other(format!("На флешці вже є файл «{dir}», а треба папку")));
+                    }
                     Some(_) => {
                         root.remove(dir)?;
                         root.create_dir(dir)?;
@@ -215,7 +243,15 @@ pub fn compare(
                     Some(entry)
                         if entry.is_file()
                             && entry.len() == file.data.len() as u64
-                            && if quick { alike(entry.to_file(), &file.data)? } else { same(entry.to_file(), &file.data, read)? } => {}
+                            && match check {
+                                Check::Full => same(entry.to_file(), &file.data, read)?,
+                                Check::Quick => alike(entry.to_file(), &file.data)?,
+                                Check::Overwrite => false,
+                            } => {}
+                    // Clearing the folder would delete files that were promised to stay.
+                    Some(entry) if entry.is_dir() && check == Check::Overwrite => {
+                        return Err(io::Error::other(format!("На флешці вже є папка «{}», а треба файл", file.path)));
+                    }
                     Some(entry) => {
                         if entry.is_dir() {
                             clear_dir(&root.open_dir(&file.path)?)?;
