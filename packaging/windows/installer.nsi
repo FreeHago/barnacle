@@ -1,5 +1,5 @@
 ; Windows installer. Built by scripts/build-windows.sh:
-; makensis -DVERSION=... -DEXE=... -DOUT=... installer.nsi
+; makensis -DVERSION=... -DLANGUAGE=Ukrainian -DEXE=... -DOUT=... installer.nsi
 Unicode true
 !include "MUI2.nsh"
 
@@ -18,7 +18,7 @@ BrandingText "Barnacle ${VERSION}"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "Ukrainian"
+!insertmacro MUI_LANGUAGE "${LANGUAGE}"
 
 Section
   SetShellVarContext all

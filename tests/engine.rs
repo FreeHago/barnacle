@@ -349,6 +349,11 @@ fn whole_batch() {
     run("mdir", &["-i", &part, "::чужий.txt"]);
     run("mdel", &["-i", &part, "::чужий.txt"]);
     check(&b, &good, &work);
+    // The same stick again: all files are already there.
+    fs::rename(&b, &b2).unwrap();
+    wait(&batch, "порт b вільний", |s| state(s, "b") == State::Free);
+    fs::rename(&b2, &b).unwrap();
+    wait(&batch, "b вже записано", |s| matches!(state(s, "b"), State::Done { title: "Вже записано", speed: None, .. }));
     batch.stop();
     wait(&batch, "кінець", |s| s.phase == Phase::Idle);
 }
@@ -377,10 +382,11 @@ fn adding_keeps_other_files_and_overwrites_same_names() {
     let path = work.join("a.img");
     let mut dev = disk(&path, GB);
     disk::write(&mut dev, &fat::build(GB, "X", &old).unwrap(), |_| {}).unwrap();
-    // Twice: writing over its own result must work too.
-    for _ in 0..2 {
-        let blocks = fat::add(&mut dev, GB, &new, |_| {}).unwrap();
-        assert!(!blocks.is_empty());
+    // The second time everything is already there, so nothing is written.
+    for same in [0, 3] {
+        let (changes, blocks) = fat::add(&mut dev, GB, &new, false, |_| {}).unwrap();
+        assert_eq!(changes.same, same);
+        assert_eq!(blocks.is_empty(), same == 3);
         disk::write(&mut dev, &blocks, |_| {}).unwrap();
         assert!(disk::verify(&mut dev, &blocks, |_| {}).unwrap());
         let mut all = vec![file("Фото/моє.jpg", bytes(700_000, 1))];
@@ -390,15 +396,26 @@ fn adding_keeps_other_files_and_overwrites_same_names() {
     let listing = run("mdir", &["-a", "-b", "-i", &format!("{}@@1M", path.display()), "::"]);
     assert!(!listing.contains(".DS_Store"), "{listing}");
 
+    // One byte changed, same size: only that file is written.
+    let mut edited = bytes(2_000_000, 6);
+    edited[1_000_001] ^= 1;
+    let edited = Source {
+        dirs: new.dirs.clone(),
+        files: vec![file("Фото/спільне.jpg", bytes(1_200_000, 4)), file("Нова/ще.bin", edited)],
+    };
+    let (changes, blocks) = fat::add(&mut dev, GB, &edited, false, |_| {}).unwrap();
+    assert_eq!((changes.same, changes.replaced), (1, vec!["Нова/ще.bin".to_owned()]));
+    assert!(disk::total(&blocks) < 2_300_000, "зайвий запис: {}", disk::total(&blocks));
+
     // A folder in place of a file is not cleared: the files in it were promised to stay.
     let clash = Source { dirs: vec![], files: vec![file("Фото", b"x".to_vec())] };
-    assert!(fat::add(&mut dev, GB, &clash, |_| {}).unwrap_err().to_string().contains("вже є папка"));
+    assert!(fat::add(&mut dev, GB, &clash, false, |_| {}).unwrap_err().to_string().contains("вже є папка"));
     let clash = Source { dirs: vec!["прайс.txt".into()], files: vec![file("прайс.txt/a", b"x".to_vec())] };
-    assert!(fat::add(&mut dev, GB, &clash, |_| {}).unwrap_err().to_string().contains("вже є файл"));
+    assert!(fat::add(&mut dev, GB, &clash, false, |_| {}).unwrap_err().to_string().contains("вже є файл"));
 
     // An unformatted stick is refused, not erased.
     let mut empty = disk(&work.join("b.img"), GB);
-    assert!(fat::add(&mut empty, GB, &new, |_| {}).unwrap_err().to_string().contains("FAT32"));
+    assert!(fat::add(&mut empty, GB, &new, false, |_| {}).unwrap_err().to_string().contains("FAT32"));
 }
 
 /// What daily work needs: 50 MB, 20 files, a 16 GB stick.

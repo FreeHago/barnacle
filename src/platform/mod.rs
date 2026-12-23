@@ -81,20 +81,20 @@ pub fn scan() -> io::Result<Scan> {
     match &result {
         Ok(scan) => {
             for old in last.0.iter().filter(|d| !scan.drives.contains(d)) {
-                let still = if scan.ports.contains(&old.port) { "вийнято, пристрій лишився в порту" } else { "витягнуто" };
+                let still = if scan.ports.contains(&old.port) { tr!("вийнято, пристрій лишився в порту", "removed, the device stays in the port") } else { tr!("витягнуто", "removed") };
                 console::info(format!("USB: {} {still}", old.id));
             }
             for new in scan.drives.iter().filter(|d| !last.0.contains(d)) {
-                let locked = if new.writable { "" } else { ", захищено від запису" };
+                let locked = if new.writable { "" } else { tr!(", захищено від запису", ", write-protected") };
                 let gb = new.size as f64 / 1e9;
-                console::info(format!("USB: під'єднано {}, {gb:.1} ГБ, порт {}{locked}", new.id, new.port));
+                console::info(trf!("USB: під'єднано {}, {gb:.1} ГБ, порт {}{locked}", "USB: connected {}, {gb:.1} GB, port {}{locked}", new.id, new.port));
             }
             *last = (scan.drives.clone(), None);
         }
         Err(e) => {
             let text = e.to_string();
             if last.1.as_ref() != Some(&text) {
-                console::error(format!("Не вдалося переглянути USB: {text}"));
+                console::error(trf!("Не вдалося переглянути USB: {text}", "Could not look through USB: {text}"));
                 last.1 = Some(text);
             }
         }
@@ -117,9 +117,9 @@ pub fn set_passwordless(on: bool) {
         static BUSY: Mutex<()> = Mutex::new(());
         let Ok(_one) = BUSY.try_lock() else { return };
         match imp::set_passwordless(on) {
-            Ok(()) if on => console::good("Пароль перед записом більше не потрібен"),
-            Ok(()) => console::good("Пароль знову потрібен перед записом"),
-            Err(e) => console::error(format!("Не вдалося змінити запит пароля: {e}")),
+            Ok(()) if on => console::good(tr!("Пароль перед записом більше не потрібен", "The password is no longer needed before writing")),
+            Ok(()) => console::good(tr!("Пароль знову потрібен перед записом", "The password is needed before writing again")),
+            Err(e) => console::error(trf!("Не вдалося змінити запит пароля: {e}", "Could not change the password setting: {e}")),
         }
     });
     #[cfg(windows)]

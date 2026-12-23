@@ -47,8 +47,8 @@ pub fn key(path: &str) -> String {
 
 fn explain(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => "файл не знайдено".into(),
-        io::ErrorKind::PermissionDenied => "немає доступу".into(),
+        io::ErrorKind::NotFound => tr!("файл не знайдено", "file not found").into(),
+        io::ErrorKind::PermissionDenied => tr!("немає доступу", "no access").into(),
         _ => e.to_string(),
     }
 }
@@ -57,13 +57,13 @@ fn explain(e: &io::Error) -> String {
 fn check_name(path: &str) -> io::Result<()> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let reason = if name.len() > 255 {
-        "назва задовга"
+        tr!("назва задовга", "the name is too long")
     } else if let Some(c) = name.chars().find(|c| c.is_control() || r#""*/:<>?\|"#.contains(*c) || *c > '\u{FFFF}') {
-        return Err(io::Error::other(format!("«{path}»: FAT32 не дозволяє символ «{c}» у назві")));
+        return Err(io::Error::other(trf!("«{path}»: FAT32 не дозволяє символ «{c}» у назві", "“{path}”: FAT32 does not allow “{c}” in names")));
     } else {
         return Ok(());
     };
-    Err(io::Error::other(format!("«{path}»: {reason} для FAT32")))
+    Err(io::Error::other(trf!("«{path}»: {reason} для FAT32", "“{path}”: {reason} for FAT32")))
 }
 
 struct Entry {
@@ -87,7 +87,7 @@ fn walk(disk: &Path, path: String, out: &mut Vec<Entry>) -> io::Result<()> {
     for child in children {
         let name = child.file_name();
         let name = name.to_str().ok_or_else(|| {
-            io::Error::other(format!("Незрозуміла назва файлу: {}", child.path().display()))
+            io::Error::other(trf!("Незрозуміла назва файлу: {}", "Unreadable file name: {}", child.path().display()))
         })?;
         if is_mac_junk(name) || is_windows_system(name) {
             continue;
@@ -125,14 +125,14 @@ pub fn load(roots: &[PathBuf], contents_to_root: bool) -> io::Result<Source> {
             if e.dir && was_dir {
                 continue;
             }
-            return Err(io::Error::other(format!("Двічі додано «{}»", e.path)));
+            return Err(io::Error::other(trf!("Двічі додано «{}»", "“{}” was added twice", e.path)));
         }
         check_name(&e.path)?;
         seen.insert(key(&e.path), e.dir);
         if e.dir {
             source.dirs.push(e.path);
         } else if e.size > u32::MAX as u64 {
-            return Err(io::Error::other(format!("«{}» більший за 4 ГБ, FAT32 такого не вміє", e.path)));
+            return Err(io::Error::other(trf!("«{}» більший за 4 ГБ, FAT32 такого не вміє", "“{}” is larger than 4 GB, FAT32 cannot store it", e.path)));
         } else {
             let data = fs::read(&e.disk)
                 .map_err(|err| io::Error::new(err.kind(), format!("{}: {}", e.disk.display(), explain(&err))))?;
@@ -140,7 +140,7 @@ pub fn load(roots: &[PathBuf], contents_to_root: bool) -> io::Result<Source> {
         }
     }
     if source.files.is_empty() {
-        return Err(io::Error::other("Немає файлів для запису"));
+        return Err(io::Error::other(tr!("Немає файлів для запису", "No files to write")));
     }
     Ok(source)
 }

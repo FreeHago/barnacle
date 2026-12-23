@@ -5,7 +5,7 @@ fn main() {
         // Windows allows writing to a raw disk only for an administrator.
         let manifest = embed_manifest::new_manifest("Barnacle")
             .requested_execution_level(ExecutionLevel::RequireAdministrator);
-        embed_manifest::embed_manifest(manifest).expect("маніфест Windows");
+        embed_manifest::embed_manifest(manifest).expect("Windows manifest");
     }
     println!("cargo:rerun-if-changed=build.rs");
 }

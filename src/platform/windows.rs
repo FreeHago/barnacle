@@ -268,7 +268,7 @@ fn system_disks() -> io::Result<Vec<String>> {
     }
     let count = extents.count as usize;
     if count == 0 || count > extents.items.len() {
-        return Err(io::Error::other("Не вдалося визначити системний диск"));
+        return Err(io::Error::other(tr!("Не вдалося визначити системний диск", "Could not find out which disk is the system one")));
     }
     Ok(extents.items[..count].iter().map(|e| format!("PhysicalDrive{}", e.DiskNumber)).collect())
 }
@@ -286,7 +286,7 @@ fn describe(file: &File, port: &str) -> io::Result<Drive> {
     let mut geometry: DISK_GEOMETRY_EX = unsafe { mem::zeroed() };
     control(file, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, Some(&mut geometry))?;
     if geometry.DiskSize <= 0 {
-        return Err(io::Error::other("немає носія"));
+        return Err(io::Error::other(tr!("немає носія", "no medium")));
     }
     Ok(Drive {
         id,
@@ -347,7 +347,7 @@ fn lock_volume(path: &str, disk: u32, locked: &mut Volumes) -> io::Result<()> {
         match volume {
             Ok(v) => break v,
             Err(e) if started.elapsed() > PATIENCE => {
-                return Err(io::Error::new(e.kind(), "Флешку тримає інша програма"));
+                return Err(io::Error::new(e.kind(), tr!("Флешку тримає інша програма", "Another program is using the stick")));
             }
             Err(_) => thread::sleep(Duration::from_millis(100)),
         }
@@ -383,7 +383,7 @@ fn restart(node: u32) -> io::Result<()> {
         let result = if !done {
             Err(io::Error::last_os_error())
         } else if params.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART) != 0 {
-            Err(io::Error::other("Пристрій зайнятий, Windows не дала його перезапустити"))
+            Err(io::Error::other(tr!("Пристрій зайнятий, Windows не дала його перезапустити", "The device is busy, Windows did not let it restart")))
         } else {
             Ok(())
         };
@@ -399,7 +399,7 @@ fn restart(node: u32) -> io::Result<()> {
         unsafe { CM_Enable_DevNode(node, 0) };
         thread::sleep(Duration::from_millis(200));
     }
-    Err(io::Error::other("Пристрій лишився вимкненим. Увімкни його в Диспетчері пристроїв"))
+    Err(io::Error::other(tr!("Пристрій лишився вимкненим. Увімкни його в Диспетчері пристроїв", "The device was left disabled. Enable it in Device Manager")))
 }
 
 pub struct Session;
@@ -430,9 +430,9 @@ impl Session {
                 break;
             }
         }
-        let (path, file) = found.ok_or_else(|| io::Error::other("Флешку замінено або витягнуто"))?;
+        let (path, file) = found.ok_or_else(|| io::Error::other(tr!("Флешку замінено або витягнуто", "The stick was replaced or removed")))?;
         if system_disks()?.contains(&drive.id) {
-            return Err(io::Error::other("Це системний диск"));
+            return Err(io::Error::other(tr!("Це системний диск", "This is the system disk")));
         }
         let number = drive.id.trim_start_matches("PhysicalDrive").parse().map_err(io::Error::other)?;
         let mut volumes = Volumes::new();
@@ -504,7 +504,7 @@ unsafe impl Send for Aligned {}
 
 impl Aligned {
     fn layout() -> Layout {
-        Layout::from_size_align(BUFFER, 4096).expect("сталий розмір")
+        Layout::from_size_align(BUFFER, 4096).expect("constant size")
     }
     fn new() -> Self {
         // SAFETY: the size is not zero.

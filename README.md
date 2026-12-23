@@ -1,5 +1,7 @@
 # Barnacle
 
+**Українська** · [English](README.en.md)
+
 [![Tests](https://github.com/FreeHago/barnacle/actions/workflows/tests.yml/badge.svg)](https://github.com/FreeHago/barnacle/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/FreeHago/barnacle)](https://github.com/FreeHago/barnacle/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -14,6 +16,10 @@
 
 Готові файли лежать у розділі [Releases](https://github.com/FreeHago/barnacle/releases/latest).
 
+Програма є українською та англійською. Англійські файли мають у назві `English`:
+`Barnacle-English.dmg`, `Barnacle-English-Setup.exe`. Обидві мови ділять одні налаштування, а
+встановлення однієї замінює іншу.
+
 - **Mac** (Apple Silicon, M1 і новіші): відкрий `Barnacle.dmg` і перетягни Barnacle на папку Applications.
   Якщо macOS не дає відкрити програму, бо не знає розробника: Системні параметри → Приватність
   і безпека → «Все одно відкрити».
@@ -27,8 +33,8 @@
 1. Додай правильні файли, папку або флешку-зразок.
 2. Обери, що робити з флешками:
    - **Стерти й записати:** форматує у FAT32 і записує файли.
-   - **Просто записати:** дописує файли без форматування. Файли з такими самими назвами перезаписує,
-     решту на флешці не чіпає. Флешка має бути у FAT32.
+   - **Просто записати:** дописує файли без форматування. Файли, які вже є на флешці й точно такі самі,
+     пропускає, змінені перезаписує, решту не чіпає. Флешка має бути у FAT32.
    - **Порівняти й виправити:** звіряє вміст усіх файлів і замінює лише ті, що не збігаються. Без форматування.
 3. Натисни «Почати» і вставляй флешки. Кожна обробляється сама, незалежно від інших.
 
@@ -73,8 +79,10 @@ USB-флешки напряму, тож на спільному комп'юте�
 
 ## Збірка
 
-- macOS: `scripts/build-macos.sh`, результат `dist/Barnacle.app` і `dist/Barnacle.dmg`
-- Windows: `scripts/build-windows.sh` (потрібен Docker), результат `dist/Barnacle.exe` і `dist/Barnacle-Setup.exe`
+- macOS: `scripts/build-macos.sh`, результат `dist/Barnacle.dmg` і `dist/Barnacle-English.dmg`
+- Windows: `scripts/build-windows.sh` (потрібен Docker), результат `.exe` і `-Setup.exe`
+  для `Barnacle` і `Barnacle-English`
+- Мова обирається під час збірки: `--features english`. Обидва варіанти текстів стоять поруч у коді, у `tr!` і `trf!`
 
 ## Тести
 
@@ -90,6 +98,7 @@ USB-флешки напряму, тож на спільному комп'юте�
 - `src/batch.rs`: конвеєр, окремий потік на флешку
 - `src/platform/`: пошук USB-дисків, прямий доступ, виймання
 - `src/main.rs`: вікно
+- `src/text.rs`: вибір мови текстів
 - `vendor/fatfs`: бібліотека fatfs 0.3.6 з двома виправленнями, позначеними `BARNACLE`
 
 ## Ліцензія

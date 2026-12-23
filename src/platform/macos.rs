@@ -20,7 +20,7 @@ use std::{ptr, thread};
 pub fn scan() -> io::Result<Scan> {
     let out = Command::new("/usr/sbin/ioreg").args(["-a", "-l", "-r", "-c", "IOUSBHostDevice"]).output()?;
     if !out.status.success() {
-        return Err(io::Error::other("Не вдалося прочитати список USB-пристроїв"));
+        return Err(io::Error::other(tr!("Не вдалося прочитати список USB-пристроїв", "Could not read the list of USB devices")));
     }
     let scan = ioreg::parse(&out.stdout, &system_disk()?)?;
     // Forget an ejected disk: its number will go to another stick.
@@ -44,7 +44,7 @@ fn system_disk() -> io::Result<String> {
         .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>())
         .filter(|number| !number.is_empty())
         .map(|number| format!("disk{number}"))
-        .ok_or_else(|| io::Error::other("Не вдалося визначити системний диск"))
+        .ok_or_else(|| io::Error::other(tr!("Не вдалося визначити системний диск", "Could not find out which disk is the system one")))
 }
 
 /// Disks connected before the start: automounting them is not blocked.
@@ -61,7 +61,7 @@ impl Session {
             let mut helper = helper.lock().unwrap_or_else(|e| e.into_inner());
             if helper.is_none() {
                 *helper = Some(launch_helper()?);
-                console::good("macOS: доступ адміністратора отримано");
+                console::good(tr!("macOS: доступ адміністратора отримано", "macOS: administrator access granted"));
             }
         }
         let known = scan()?.drives.into_iter().map(|d| d.id).collect();
@@ -75,33 +75,37 @@ impl Session {
         loop {
             let e = match self.request(&describe(drive)) {
                 Ok(Some(file)) => return Ok(Box::new(Raw(file))),
-                Ok(None) => return Err(io::Error::other("Допоміжний процес не передав диск")),
+                Ok(None) => return Err(io::Error::other(tr!("Допоміжний процес не передав диск", "The helper process did not pass the disk"))),
                 Err(e) => e,
             };
             match e.raw_os_error() {
                 // The disk is mounted, or the system is still reading it after plugging in.
                 // Unmount only here: the helper has just confirmed that this is the same stick.
                 Some(libc::EBUSY) if started.elapsed() < Duration::from_secs(10) => {
-                    console::info(format!("macOS: {} зайнятий системою, відключаю його", drive.id));
+                    console::info(trf!("macOS: {} зайнятий системою, відключаю його", "macOS: {} is in use by the system, unmounting it", drive.id));
                     diskutil(&["unmountDisk", "force", &drive.id]);
                     thread::sleep(Duration::from_millis(150));
                 }
                 Some(libc::EPERM) => {
                     return Err(io::Error::new(
                         e.kind(),
-                        "macOS заборонила доступ. Дозволь Barnacle знімні томи: \
-                         Системні параметри → Приватність і безпека → Файли та папки",
+                        tr!(
+                            "macOS заборонила доступ. Дозволь Barnacle знімні томи: \
+                             Системні параметри → Приватність і безпека → Файли та папки",
+                            "macOS denied access. Allow removable volumes for Barnacle: \
+                             System Settings → Privacy & Security → Files & Folders"
+                        ),
                     ));
                 }
-                Some(libc::ENODEV) => return Err(io::Error::new(e.kind(), "Флешку вже витягнуто")),
-                _ => return Err(io::Error::new(e.kind(), format!("Немає доступу до флешки: {e}"))),
+                Some(libc::ENODEV) => return Err(io::Error::new(e.kind(), tr!("Флешку вже витягнуто", "The stick is already removed"))),
+                _ => return Err(io::Error::new(e.kind(), trf!("Немає доступу до флешки: {e}", "No access to the stick: {e}"))),
             }
         }
     }
 
     fn request(&self, line: &str) -> io::Result<Option<File>> {
         let mut guard = HELPER.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
-        let stream = guard.as_mut().ok_or_else(|| io::Error::other("немає прав адміністратора"))?;
+        let stream = guard.as_mut().ok_or_else(|| io::Error::other(tr!("немає прав адміністратора", "no administrator rights")))?;
         let result = writeln!(stream, "{line}").and_then(|()| receive(stream));
         match result {
             Ok(Ok(file)) => Ok(file),
@@ -117,10 +121,10 @@ impl Session {
         match self.request(&format!("{REVIVE}{port}")) {
             Ok(_) => Ok(()),
             Err(e) => Err(match e.raw_os_error() {
-                Some(libc::ENODEV) => io::Error::new(e.kind(), "флешка вже прокинулась або витягнута"),
-                Some(libc::EBUSY) => io::Error::new(e.kind(), "попередня спроба ще триває"),
+                Some(libc::ENODEV) => io::Error::new(e.kind(), tr!("флешка вже прокинулась або витягнута", "the stick has already woken up or was removed")),
+                Some(libc::EBUSY) => io::Error::new(e.kind(), tr!("попередня спроба ще триває", "the previous attempt is still running")),
                 // IOKit codes are negative, unlike the usual ones.
-                Some(code) if code < 0 => io::Error::other(format!("macOS відмовила, код {code:#x}")),
+                Some(code) if code < 0 => io::Error::other(trf!("macOS відмовила, код {code:#x}", "macOS refused, code {code:#x}")),
                 _ => e,
             }),
         }
@@ -138,7 +142,7 @@ impl Session {
             // The system may still be reading the disk after writing, then it takes more than one try.
             thread::sleep(Duration::from_millis(300 * attempt));
         }
-        Err(io::Error::other("macOS не відпускає диск"))
+        Err(io::Error::other(tr!("macOS не відпускає диск", "macOS does not release the disk")))
     }
 }
 
@@ -190,7 +194,7 @@ fn launch_helper() -> io::Result<UnixStream> {
     let path = dir.join("s");
     let listener = UnixListener::bind(&path)?;
     listener.set_nonblocking(true)?;
-    let mut result = Err(io::Error::other("ще не запущено"));
+    let mut result = Err(io::Error::other(tr!("ще не запущено", "not started yet")));
     if passwordless() == Some(true) {
         let child = Command::new("/usr/bin/sudo")
             .args(["-n", HELPER_FILE, "--helper"])
@@ -201,13 +205,13 @@ fn launch_helper() -> io::Result<UnixStream> {
             .spawn()?;
         result = wait_for_helper(&listener, child);
         if result.is_err() {
-            console::error("macOS: запуск без пароля не вдався, питаю пароль");
+            console::error(tr!("macOS: запуск без пароля не вдався, питаю пароль", "macOS: starting without a password failed, asking for it"));
         }
     }
     if result.is_err() {
-        console::info("macOS: чекаю на пароль адміністратора");
+        console::info(tr!("macOS: чекаю на пароль адміністратора", "macOS: waiting for the administrator password"));
         let exe = std::env::current_exe()?;
-        let child = as_admin(&[exe.as_os_str(), "--helper".as_ref(), path.as_os_str()], "Barnacle потрібен доступ до запису на флешки.")
+        let child = as_admin(&[exe.as_os_str(), "--helper".as_ref(), path.as_os_str()], tr!("Barnacle потрібен доступ до запису на флешки.", "Barnacle needs access to write to USB sticks."))
             .spawn()?;
         result = wait_for_helper(&listener, child);
     }
@@ -226,7 +230,7 @@ fn wait_for_helper(listener: &UnixListener, mut child: Child) -> io::Result<Unix
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 if child.try_wait()?.is_some() {
-                    return Err(io::Error::other("Без пароля адміністратора писати на флешки не можна"));
+                    return Err(io::Error::other(tr!("Без пароля адміністратора писати на флешки не можна", "Writing to sticks is not possible without the administrator password")));
                 }
                 thread::sleep(Duration::from_millis(50));
             }
@@ -280,12 +284,12 @@ pub fn set_passwordless(on: bool) -> io::Result<()> {
         command.push("off".as_ref());
     }
     let prompt = if on {
-        "Barnacle більше не питатиме пароль перед записом флешок."
+        tr!("Barnacle більше не питатиме пароль перед записом флешок.", "Barnacle will no longer ask for a password before writing sticks.")
     } else {
-        "Barnacle знову питатиме пароль перед записом флешок."
+        tr!("Barnacle знову питатиме пароль перед записом флешок.", "Barnacle will ask for a password before writing sticks again.")
     };
     let done = as_admin(&command, prompt).status()?.success();
-    if done && passwordless() == Some(on) { Ok(()) } else { Err(io::Error::other("скасовано або macOS відмовила")) }
+    if done && passwordless() == Some(on) { Ok(()) } else { Err(io::Error::other(tr!("скасовано або macOS відмовила", "cancelled, or macOS refused"))) }
 }
 
 /// Start of a reconnect request; the port follows.
@@ -398,7 +402,7 @@ fn receive(stream: &UnixStream) -> io::Result<Result<Option<File>, i32>> {
             return Err(io::Error::last_os_error());
         }
         if n != 4 {
-            return Err(io::Error::other("допоміжний процес завершився"));
+            return Err(io::Error::other(tr!("допоміжний процес завершився", "the helper process has exited")));
         }
         let code = i32::from_ne_bytes(code);
         if code != 0 {
@@ -583,7 +587,7 @@ extern "C" fn approve_mount(disk: Ref, _: *mut c_void) -> Ref {
         if info.is_null() {
             return ptr::null();
         }
-        let usb = CString::new("USB").expect("без нулів");
+        let usb = CString::new("USB").expect("no zeros");
         let usb = CFStringCreateWithCString(ptr::null(), usb.as_ptr(), UTF8);
         let protocol = CFDictionaryGetValue(info, kDADiskDescriptionDeviceProtocolKey);
         let is_usb = !protocol.is_null() && CFEqual(protocol, usb) != 0;

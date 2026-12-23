@@ -3,7 +3,7 @@
 use barnacle::batch::{Batch, Grade, Mode, Phase, Settings, Slot, State};
 use barnacle::sound::{self, Sound};
 use barnacle::console::{self, Level};
-use barnacle::{platform, source};
+use barnacle::{platform, source, tr, trf};
 use eframe::egui::{
     self, Align2, Button, Color32, ComboBox, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
     Modal, Panel, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
@@ -38,9 +38,9 @@ fn main() -> eframe::Result {
     if platform::helper_main() {
         return Ok(());
     }
-    console::info(format!("Barnacle {} запущено, {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
+    console::info(trf!("Barnacle {} запущено, {}", "Barnacle {} started, {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
     if let Some(path) = config_dir().and_then(|dir| console::open_file(&dir)) {
-        console::info(format!("Журнал пишеться у {}", path.display()));
+        console::info(trf!("Журнал пишеться у {}", "The log is written to {}", path.display()));
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 800.0]).with_min_inner_size([1100.0, 620.0]),
@@ -144,13 +144,17 @@ fn save_settings(settings: &Settings) {
 
 fn megabytes(bytes: u64) -> String {
     if bytes < 100_000 {
-        return format!("{} КБ", bytes.div_ceil(1000)); // "0,0 МБ" looks like an empty file
+        return trf!("{} КБ", "{} KB", bytes.div_ceil(1000)); // "0,0 МБ" looks like an empty file
     }
-    format!("{:.1} МБ", bytes as f64 / 1e6).replace('.', ",")
+    let size = bytes as f64 / 1e6;
+    if cfg!(feature = "english") { format!("{size:.1} MB") } else { format!("{size:.1} МБ").replace('.', ",") }
 }
 
 /// "1 файл", "3 файли", "5 файлів".
 fn count_files(n: usize) -> String {
+    if cfg!(feature = "english") {
+        return format!("{n} file{}", if n == 1 { "" } else { "s" });
+    }
     let word = match (n % 10, n % 100) {
         (_, 11..=14) => "файлів",
         (1, _) => "файл",
@@ -246,7 +250,7 @@ impl App {
                     Pick::Folder => dialog.pick_folder().await.map(|f| vec![f]),
                     Pick::Stick => {
                         let start = if cfg!(target_os = "macos") { "/Volumes" } else { "" };
-                        dialog.set_directory(start).set_title("Обери флешку").pick_folder().await.map(|f| vec![f])
+                        dialog.set_directory(start).set_title(tr!("Обери флешку", "Choose a USB stick")).pick_folder().await.map(|f| vec![f])
                     }
                 }
             });
@@ -278,16 +282,16 @@ impl App {
             |ui| {
                 let (note, text) = match phase {
                     Phase::Idle if self.settings.mode == Mode::Write => {
-                        ("Усе на вставлених флешках буде стерто.", "Почати")
+                        (tr!("Усе на вставлених флешках буде стерто.", "Everything on inserted sticks will be erased."), tr!("Почати", "Start"))
                     }
                     Phase::Idle if self.settings.mode == Mode::Add => {
-                        ("Файли з такими самими назвами буде перезаписано, решта лишиться.", "Почати")
+                        (tr!("Однакові файли пропускаються, змінені перезаписуються, решта лишається.", "Identical files are skipped, changed ones overwritten, the rest stays."), tr!("Почати", "Start"))
                     }
-                    Phase::Idle => ("Файли, що не збігаються, замінюються без запиту.", "Почати"),
-                    Phase::Preparing => ("Читаю файли й готую доступ до флешок.", "Готую…"),
-                    Phase::Running => ("Вставляй флешки, усе починається саме.", "Зупинити"),
-                    Phase::Stopping => ("Дописую розпочаті флешки, не витягуй їх.", "Зупиняю…"),
-                    Phase::Ports => ("Вставляй кардрідери чи флешки по черзі: 1, 2, 3… Уже вставлені витягни й встав.", "Порти готові"),
+                    Phase::Idle => (tr!("Файли, що не збігаються, замінюються без запиту.", "Files that differ are replaced without asking."), tr!("Почати", "Start")),
+                    Phase::Preparing => (tr!("Читаю файли й готую доступ до флешок.", "Reading files and getting access to sticks."), tr!("Готую…", "Preparing…")),
+                    Phase::Running => (tr!("Вставляй флешки, усе починається саме.", "Plug in sticks, everything starts by itself."), tr!("Зупинити", "Stop")),
+                    Phase::Stopping => (tr!("Дописую розпочаті флешки, не витягуй їх.", "Finishing the started sticks, do not remove them."), tr!("Зупиняю…", "Stopping…")),
+                    Phase::Ports => (tr!("Вставляй кардрідери чи флешки по черзі: 1, 2, 3… Уже вставлені витягни й встав.", "Plug in card readers or sticks one by one: 1, 2, 3… Replug those already in."), tr!("Порти готові", "Ports are ready")),
                 };
                 ui.label(RichText::new(note).size(13.0).color(MUTED));
                 let enabled = match phase {
@@ -323,10 +327,10 @@ impl App {
     fn sources(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Правильні файли").font(bold(17.0)));
+            ui.label(RichText::new(tr!("Правильні файли", "Correct files")).font(bold(17.0)));
             if self.settings.sources.len() > 1 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Очистити").on_hover_text("Прибрати все зі списку. Самі файли лишаться").clicked() {
+                    if ui.button(tr!("Очистити", "Clear")).on_hover_text(tr!("Прибрати все зі списку. Самі файли лишаться", "Remove everything from the list. The files themselves stay")).clicked() {
                         self.settings.sources.clear();
                         self.sizes.clear();
                     }
@@ -336,15 +340,15 @@ impl App {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let zone = egui::Frame::new().inner_margin(12.0).show(ui, |ui| {
             // Windows does not let files be dragged into a program with administrator rights.
-            let text = if cfg!(windows) { "Що записувати на флешки:" } else { "Перетягни сюди або додай:" };
+            let text = if cfg!(windows) { tr!("Що записувати на флешки:", "What to write to the sticks:") } else { tr!("Перетягни сюди або додай:", "Drop here or add:") };
             ui.vertical_centered(|ui| ui.label(RichText::new(text).size(14.0)));
             ui.spacing_mut().button_padding.x = 4.0;
             ui.columns(3, |c| {
                 let size = vec2(c[0].available_width(), 40.0);
                 for (ui, (text, hint, what)) in c.iter_mut().zip([
-                    ("+ Файли", "Додати один або кілька файлів", Pick::Files),
-                    ("+ Папка", "Додати папку з усім, що в ній", Pick::Folder),
-                    ("+ Флешка", "Взяти файли з флешки-зразка", Pick::Stick),
+                    (tr!("+ Файли", "+ Files"), tr!("Додати один або кілька файлів", "Add one or more files"), Pick::Files),
+                    (tr!("+ Папка", "+ Folder"), tr!("Додати папку з усім, що в ній", "Add a folder with everything in it"), Pick::Folder),
+                    (tr!("+ Флешка", "+ Stick"), tr!("Взяти файли з флешки-зразка", "Take the files from a sample stick"), Pick::Stick),
                 ]) {
                     if ui.add_sized(size, Button::new(text)).on_hover_text(hint).clicked() {
                         self.pick(&ctx, what);
@@ -376,7 +380,7 @@ impl App {
         let (files, bytes) = known().fold((0, 0), |(n, s), (files, size)| (n + files, s + size));
         if files > 0 {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Разом: {}", count_files(files))).font(bold(15.0)));
+                ui.label(RichText::new(trf!("Разом: {}", "Total: {}", count_files(files))).font(bold(15.0)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(megabytes(bytes)).font(bold(15.0)))
                 });
@@ -385,11 +389,11 @@ impl App {
     }
 
     fn modes(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Що робити з флешкою").font(bold(17.0)));
+        ui.label(RichText::new(tr!("Що робити з флешкою", "What to do with a stick")).font(bold(17.0)));
         for (mode, title, hint) in [
-            (Mode::Write, "Стерти й записати", "Форматує у FAT32"),
-            (Mode::Add, "Просто записати", "Без форматування, інші файли лишаються"),
-            (Mode::Fix, "Порівняти й виправити", "Замінює лише файли, що не збігаються"),
+            (Mode::Write, tr!("Стерти й записати", "Erase and write"), tr!("Форматує у FAT32", "Formats as FAT32")),
+            (Mode::Add, tr!("Просто записати", "Just write"), tr!("Дописує лише те, чого бракує", "Adds only what is missing")),
+            (Mode::Fix, tr!("Порівняти й виправити", "Compare and fix"), tr!("Замінює лише файли, що не збігаються", "Replaces only the files that differ")),
         ] {
             let on = self.settings.mode == mode;
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
@@ -411,11 +415,17 @@ impl App {
             }
         }
         if self.settings.mode == Mode::Fix {
-            ui.checkbox(&mut self.settings.delete_extra, "Видаляти зайві файли")
-                .on_hover_text("Ті, що є на флешці, але яких немає серед правильних");
-            ui.checkbox(&mut self.settings.quick, "Швидке порівняння").on_hover_text(
-                "Звіряє назви, розміри й частини кожного файлу. \
-                 Пошкодження всередині файлу може не помітити",
+            ui.checkbox(&mut self.settings.delete_extra, tr!("Видаляти зайві файли", "Delete extra files"))
+                .on_hover_text(tr!("Ті, що є на флешці, але яких немає серед правильних", "Those on the stick that are not among the correct files"));
+        }
+        if self.settings.mode != Mode::Write {
+            ui.checkbox(&mut self.settings.quick, tr!("Швидке порівняння", "Quick compare")).on_hover_text(
+                tr!(
+                    "Звіряє назви, розміри й частини кожного файлу. \
+                     Пошкодження всередині файлу може не помітити",
+                    "Checks names, sizes and parts of every file. \
+                     Damage inside a file may go unnoticed"
+                ),
             );
         }
     }
@@ -423,54 +433,54 @@ impl App {
     fn options(&mut self, ui: &mut Ui) {
         let ports = self.settings.ports.len();
         let s = &mut self.settings;
-        ui.collapsing(RichText::new("Налаштування").font(bold(15.0)), |ui| {
-            ui.checkbox(&mut s.contents_to_root, "Класти вміст папки в корінь флешки")
-                .on_hover_text("Без галочки на флешці буде сама папка");
-            ui.label("Перевіряти після запису");
+        ui.collapsing(RichText::new(tr!("Налаштування", "Settings")).font(bold(15.0)), |ui| {
+            ui.checkbox(&mut s.contents_to_root, tr!("Класти вміст папки в корінь флешки", "Put folder contents in the stick root"))
+                .on_hover_text(tr!("Без галочки на флешці буде сама папка", "Otherwise the folder itself goes to the stick"));
+            ui.label(tr!("Перевіряти після запису", "Verify after writing"));
             let name = |n| match n {
-                0 => "Не перевіряти".to_owned(),
-                1 => "Кожну флешку".to_owned(),
-                n => format!("Кожну {n}-ту"),
+                0 => tr!("Не перевіряти", "Do not verify").to_owned(),
+                1 => tr!("Кожну флешку", "Every stick").to_owned(),
+                n => trf!("Кожну {n}-ту", "Every {n}th"),
             };
             ComboBox::from_id_salt("verify").width(200.0).selected_text(name(s.verify_every)).show_ui(ui, |ui| {
                 for n in [1, 10, 0] {
                     ui.selectable_value(&mut s.verify_every, n, name(n));
                 }
             });
-            ui.label("Назва флешки (латиниця, до 11 знаків)");
+            ui.label(tr!("Назва флешки (латиниця, до 11 знаків)", "Stick name (Latin letters, up to 11)"));
             ui.add(TextEdit::singleline(&mut s.label).char_limit(11).desired_width(200.0).margin(Margin::symmetric(8, 8)));
-            ui.label("Не чіпати флешки, більші за");
-            ComboBox::from_id_salt("max").width(200.0).selected_text(format!("{} ГБ", s.max_gb)).show_ui(ui, |ui| {
+            ui.label(tr!("Не чіпати флешки, більші за", "Leave alone sticks larger than"));
+            ComboBox::from_id_salt("max").width(200.0).selected_text(trf!("{} ГБ", "{} GB", s.max_gb)).show_ui(ui, |ui| {
                 for n in [8, 16, 32, 64, 128] {
-                    ui.selectable_value(&mut s.max_gb, n, format!("{n} ГБ"));
+                    ui.selectable_value(&mut s.max_gb, n, trf!("{n} ГБ", "{n} GB"));
                 }
             });
-            ui.label("Оцінка швидкості запису, МБ/с");
+            ui.label(tr!("Оцінка швидкості запису, МБ/с", "Write speed grades, MB/s"));
             ui.horizontal(|ui| {
-                ui.label("Повільна до");
+                ui.label(tr!("Повільна до", "Slow below"));
                 ui.add(egui::DragValue::new(&mut s.slow_below).range(1..=500));
             });
             ui.horizontal(|ui| {
-                ui.label("Швидка від");
+                ui.label(tr!("Швидка від", "Fast from"));
                 ui.add(egui::DragValue::new(&mut s.fast_from).range(1..=1000));
             });
             s.fast_from = s.fast_from.max(s.slow_below);
-            ui.checkbox(&mut s.sound, "Звукові сигнали");
+            ui.checkbox(&mut s.sound, tr!("Звукові сигнали", "Sounds"));
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Звук «Готово»").clicked() {
+                if ui.button(tr!("Звук «Готово»", "“Done” sound")).clicked() {
                     sound::play(Sound::Done);
                 }
-                if ui.button("Звук «Помилка»").clicked() {
+                if ui.button(tr!("Звук «Помилка»", "“Error” sound")).clicked() {
                     sound::play(Sound::Error);
                 }
             });
-            ui.label(if ports > 0 { format!("Прив'язано портів: {ports}, збережено") } else { "Порти ще не прив'язано".into() });
-            if ui.button("Прив'язати порти по черзі").clicked() {
+            ui.label(if ports > 0 { trf!("Прив'язано портів: {ports}, збережено", "Ports assigned: {ports}, saved") } else { tr!("Порти ще не прив'язано", "No ports assigned yet").into() });
+            if ui.button(tr!("Прив'язати порти по черзі", "Assign ports one by one")).clicked() {
                 self.batch.learn_ports();
             }
             if let Some(on) = platform::passwordless() {
-                let text = if on { "Знову питати пароль" } else { "Не питати пароль" };
-                if ui.button(text).on_hover_text("Пароль адміністратора треба ввести ще раз, востаннє").clicked() {
+                let text = if on { tr!("Знову питати пароль", "Ask for the password again") } else { tr!("Не питати пароль", "Do not ask for the password") };
+                if ui.button(text).on_hover_text(tr!("Пароль адміністратора треба ввести ще раз, востаннє", "The administrator password is needed one last time")).clicked() {
                     platform::set_passwordless(!on);
                 }
             }
@@ -494,16 +504,16 @@ impl App {
                 ui.add_space(26.0);
             };
             if written > 0 || self.settings.mode != Mode::Fix {
-                stat(written, "готово", GREEN_TEXT);
+                stat(written, tr!("готово", "done"), GREEN_TEXT);
             } else {
-                stat(matched, "збіглося", GREEN_TEXT);
-                stat(fixed, "виправлено", GREEN_TEXT);
+                stat(matched, tr!("збіглося", "matched"), GREEN_TEXT);
+                stat(fixed, tr!("виправлено", "fixed"), GREEN_TEXT);
             }
-            stat(failed, "з помилкою", if failed > 0 { RED_TEXT } else { INK });
-            stat(working, "у роботі", INK);
+            stat(failed, tr!("з помилкою", "failed"), if failed > 0 { RED_TEXT } else { INK });
+            stat(working, tr!("у роботі", "in progress"), INK);
             if !self.settings.console {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.button("Консоль").clicked() {
+                    if ui.button(tr!("Консоль", "Console")).clicked() {
                         self.settings.console = true;
                     }
                 });
@@ -538,14 +548,14 @@ impl App {
         egui::Frame::new().fill(PANEL).stroke(Stroke::new(1.0, LINE)).corner_radius(8.0).inner_margin(14.0).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.horizontal(|ui| {
-                let title = self.only.map_or("Журнал".to_owned(), |i| format!("Журнал порту {}", i + 1));
+                let title = self.only.map_or(tr!("Журнал", "Log").to_owned(), |i| trf!("Журнал порту {}", "Log of port {}", i + 1));
                 ui.label(RichText::new(title).font(bold(17.0)));
-                if self.only.is_some() && ui.button("Показати всі").clicked() {
+                if self.only.is_some() && ui.button(tr!("Показати всі", "Show all")).clicked() {
                     self.only = None;
                 }
             });
             if log.is_empty() {
-                ui.label(RichText::new("Поки порожньо").color(MUTED));
+                ui.label(RichText::new(tr!("Поки порожньо", "Nothing yet")).color(MUTED));
             }
             // Rows must be exactly as high as show_rows assumes, or the log cannot be scrolled to the end.
             ui.spacing_mut().interact_size.y = 22.0;
@@ -573,13 +583,13 @@ impl App {
         ui.horizontal(|ui| {
             // In the narrowest console the buttons need all the space.
             if ui.available_width() > 290.0 {
-                ui.label(RichText::new("Консоль").font(bold(17.0)));
+                ui.label(RichText::new(tr!("Консоль", "Console")).font(bold(17.0)));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Сховати").clicked() {
+                if ui.button(tr!("Сховати", "Hide")).clicked() {
                     self.settings.console = false;
                 }
-                if ui.button("Копіювати").clicked() {
+                if ui.button(tr!("Копіювати", "Copy")).clicked() {
                     let text: Vec<_> = lines.iter().map(|l| format!("{} {}", l.time, l.text)).collect();
                     ui.ctx().copy_text(text.join("\n"));
                 }
@@ -609,19 +619,19 @@ impl App {
         let frame = egui::Frame::window(&ctx.global_style()).inner_margin(22.0);
         let modal = Modal::new(Id::unique("confirm")).frame(frame).show(ctx, |ui| {
             ui.set_width(480.0);
-            ui.label(RichText::new("Стирати всі вставлені флешки?").font(bold(22.0)));
-            ui.label(format!(
-                "Поки йде робота, програма зітре кожну нову USB-флешку до {} ГБ без додаткового запиту.",
+            ui.label(RichText::new(tr!("Стирати всі вставлені флешки?", "Erase all inserted sticks?")).font(bold(22.0)));
+            ui.label(trf!(
+                "Поки йде робота, програма зітре кожну нову USB-флешку до {} ГБ без додаткового запиту.", "While working, the program erases every new USB stick up to {} GB without asking again.",
                 self.settings.max_gb
             ));
-            ui.label("•  Не вставляй особисті флешки.");
-            ui.label("•  Диски, підключені зараз, програма не чіпатиме.");
+            ui.label(tr!("•  Не вставляй особисті флешки.", "•  Do not plug in personal sticks."));
+            ui.label(tr!("•  Диски, підключені зараз, програма не чіпатиме.", "•  Disks connected right now will not be touched."));
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::new(RichText::new("Стирати й записувати").font(bold(15.0))).fill(RED)).clicked() {
+                if ui.add(Button::new(RichText::new(tr!("Стирати й записувати", "Erase and write")).font(bold(15.0))).fill(RED)).clicked() {
                     self.start();
                 }
-                if ui.button("Скасувати").clicked() {
+                if ui.button(tr!("Скасувати", "Cancel")).clicked() {
                     self.confirm = false;
                 }
             });
@@ -638,8 +648,8 @@ fn source_card(ui: &mut Ui, path: &Path, measured: Option<&Measured>) -> bool {
     frame.inner_margin(Margin { left: 10, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
         let size = vec2(ui.available_width(), 38.0);
         ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let button = Button::new(RichText::new("Видалити").size(14.0).color(RED_TEXT));
-            let removed = ui.add(button).on_hover_text("Прибрати зі списку. Сам файл лишиться на місці").clicked();
+            let button = Button::new(RichText::new(tr!("Видалити", "Remove")).size(14.0).color(RED_TEXT));
+            let removed = ui.add(button).on_hover_text(tr!("Прибрати зі списку. Сам файл лишиться на місці", "Remove from the list. The file itself stays where it is")).clicked();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let (icon, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                 source_icon(ui.painter(), icon, measured.is_some_and(|m| m.dir));
@@ -649,8 +659,8 @@ fn source_card(ui: &mut Ui, path: &Path, measured: Option<&Measured>) -> bool {
                     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
                     ui.add(egui::Label::new(name).truncate()).on_hover_text(path.display().to_string());
                     let (text, color) = match measured {
-                        None => ("Рахую…".into(), MUTED),
-                        Some(Measured { size: Err(_), .. }) => ("Недоступно".into(), RED_TEXT),
+                        None => (tr!("Рахую…", "Counting…").into(), MUTED),
+                        Some(Measured { size: Err(_), .. }) => (tr!("Недоступно", "Unavailable").into(), RED_TEXT),
                         Some(Measured { size: Ok((n, size)), dir: true }) => {
                             (format!("{}, {}", count_files(*n), megabytes(*size)), MUTED)
                         }
@@ -701,7 +711,7 @@ fn dashed(painter: &egui::Painter, rect: Rect, color: Color32) {
     painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, color), 7.0, 6.0));
 }
 
-const PULL_OUT: &str = "Витягни диск";
+const PULL_OUT: &str = tr!("Витягни диск", "Remove disk");
 /// How long a tile stays green before asking to pull the disk out.
 const GREEN_TIME: Duration = Duration::from_secs(2);
 
@@ -721,16 +731,16 @@ fn tile(ui: &mut Ui, rect: Rect, index: usize, slot: &Slot, phase: Phase, ports:
     let next = phase == Phase::Ports && index == ports;
     let mut fill = None;
     let (back, title, hint) = match &slot.state {
-        State::Free if learned => (Some(BLUE_SOFT), "Порт є".into(), "Номер збережено".into()),
-        State::Free if next => (None, "Наступний".into(), "Встав кардрідер або флешку".into()),
-        State::Free if phase == Phase::Ports => (None, "Далі".into(), String::new()),
-        State::Free => (None, "Порожньо".to_owned(), "Встав флешку або картку".to_owned()),
-        State::Searching(n) => (Some(RAISED), "Шукаю диск".into(), format!("Перепідключаю флешку, спроба {n}")),
-        State::Skipped(reason) => (Some(RAISED), "Не чіпаю".into(), reason.clone()),
+        State::Free if learned => (Some(BLUE_SOFT), tr!("Порт є", "Port set").into(), tr!("Номер збережено", "Number saved").into()),
+        State::Free if next => (None, tr!("Наступний", "Next").into(), tr!("Встав кардрідер або флешку", "Plug in a card reader or a stick").into()),
+        State::Free if phase == Phase::Ports => (None, tr!("Далі", "Later").into(), String::new()),
+        State::Free => (None, tr!("Порожньо", "Empty").to_owned(), tr!("Встав флешку або картку", "Insert a stick or a card").to_owned()),
+        State::Searching(n) => (Some(RAISED), tr!("Шукаю диск", "Looking for disk").into(), trf!("Перепідключаю флешку, спроба {n}", "Reconnecting the stick, attempt {n}")),
+        State::Skipped(reason) => (Some(RAISED), tr!("Не чіпаю", "Left alone").into(), reason.clone()),
         State::Working { title, progress, speed } => {
             let shown = ui.ctx().animate_value_with_time(Id::unique(("fill", index)), *progress, 0.35);
             fill = Some(shown.clamp(0.0, 1.0));
-            let speed = speed.map_or(String::new(), |s| format!("{:.0} МБ/с", s / 1e6));
+            let speed = speed.map_or(String::new(), |s| trf!("{:.0} МБ/с", "{:.0} MB/s", s / 1e6));
             (Some(YELLOW_EMPTY), (*title).into(), speed)
         }
         // Briefly green first: all is well. Then blue: the disk is ejected, waiting for it to be pulled out.
@@ -738,10 +748,10 @@ fn tile(ui: &mut Ui, rect: Rect, index: usize, slot: &Slot, phase: Phase, ports:
             (Some(blink(BLUE, BLUE_SOFT, 1.0)), PULL_OUT.into(), format!("{title}. {hint}"))
         }
         State::Done { title, hint, ejected, .. } => {
-            let hint = if ejected.is_some() { hint.clone() } else { format!("Вийми через систему. {hint}") };
+            let hint = if ejected.is_some() { hint.clone() } else { trf!("Вийми через систему. {hint}", "Eject it in the system. {hint}") };
             (Some(blink(GREEN, GREEN_DIM, 1.0)), title.to_string(), hint)
         }
-        State::Failed(reason) => (Some(blink(RED, RED_DIM, 0.7)), "Помилка".into(), reason.clone()),
+        State::Failed(reason) => (Some(blink(RED, RED_DIM, 0.7)), tr!("Помилка", "Error").into(), reason.clone()),
     };
     if fill.is_none() {
         ui.ctx().animate_value_with_time(Id::unique(("fill", index)), 0.0, 0.0);
@@ -774,7 +784,7 @@ fn tile(ui: &mut Ui, rect: Rect, index: usize, slot: &Slot, phase: Phase, ports:
             }
         }
         if slot.size > 0 && !free && !(low && matches!(slot.state, State::Working { .. } | State::Skipped(_))) {
-            let size = format!("{:.0} ГБ", slot.size as f64 / 1e9);
+            let size = trf!("{:.0} ГБ", "{:.0} GB", slot.size as f64 / 1e9);
             if narrow {
                 painter.text(pos2(number.left(), number.bottom()), Align2::LEFT_TOP, size, plain(13.0), color);
             } else {
@@ -815,7 +825,7 @@ fn tile(ui: &mut Ui, rect: Rect, index: usize, slot: &Slot, phase: Phase, ports:
                 Grade::Fast => GREEN_TEXT,
             };
             let name = fit(painter, grade.name(), bold(if low { 18.0 } else { 30.0 }), color, inner - 8.0);
-            let value = painter.layout_no_wrap(format!("{speed:.0} МБ/с"), plain(if low { 12.0 } else { 16.0 }), INK);
+            let value = painter.layout_no_wrap(trf!("{speed:.0} МБ/с", "{speed:.0} MB/s"), plain(if low { 12.0 } else { 16.0 }), INK);
             let height = name.size().y + value.size().y + if low { 4.0 } else { 14.0 };
             let badge = Rect::from_center_size(pos2(rect.center().x, (top + bottom) / 2.0), vec2(inner, height));
             painter.rect_filled(badge, 6.0, BG);
@@ -842,7 +852,7 @@ fn tile(ui: &mut Ui, rect: Rect, index: usize, slot: &Slot, phase: Phase, ports:
         let stroke = Stroke::new(if selected { 3.0 } else { 1.5 }, INK);
         painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Показати журнал цього порту").clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Показати журнал цього порту", "Show the log of this port")).clicked()
 }
 
 impl eframe::App for App {

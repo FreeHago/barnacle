@@ -266,7 +266,7 @@ impl<'a> Overlay<'a> {
             if at + part.len() as u64 <= range.start {
                 break;
             }
-            let (data, part) = self.shared.remove(&at).expect("щойно знайдено");
+            let (data, part) = self.shared.remove(&at).expect("just found");
             self.put_sectors(at, &data[part]);
         }
     }
@@ -385,7 +385,7 @@ impl Write for Overlay<'_> {
         } else {
             self.load(index)?;
             let known = self.base.is_some();
-            let chunk = self.chunks.get_mut(&index).expect("щойно завантажено");
+            let chunk = self.chunks.get_mut(&index).expect("just loaded");
             let target = &mut chunk.data[at..at + n];
             if !known || target != &buf[..n] {
                 target.copy_from_slice(&buf[..n]);

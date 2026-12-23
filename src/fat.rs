@@ -52,9 +52,9 @@ fn mbr(first: u32, count: u32) -> Vec<u8> {
 /// Everything to write to an empty stick of the given `size`.
 pub fn build(size: u64, label: &str, source: &Source) -> io::Result<Blocks> {
     let sectors = size.saturating_sub(2 * MIB) / SECTOR;
-    let sectors = u32::try_from(sectors).map_err(|_| io::Error::other("Флешка завелика"))?;
+    let sectors = u32::try_from(sectors).map_err(|_| told(tr!("Флешка завелика", "The stick is too large")))?;
     let len = sectors as u64 * SECTOR;
-    let cluster = cluster_size(len, source).ok_or_else(|| io::Error::other("Флешка замала"))?;
+    let cluster = cluster_size(len, source).ok_or_else(|| told(tr!("Флешка замала", "The stick is too small")))?;
 
     let mut image = Overlay::new(None, MIB, len, source);
     fatfs::format_volume(
@@ -103,9 +103,32 @@ fn put<T: Read + Write + Seek>(root: &fatfs::Dir<'_, T>, path: &str, data: &[u8]
     file.flush()
 }
 
+/// An error already explained to the user, unlike the ones from the fatfs library.
+#[derive(Debug)]
+struct Told(String);
+
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Told {}
+
+fn told(text: impl Into<String>) -> io::Error {
+    io::Error::other(Told(text.into()))
+}
+
+/// Whether the error is about the file system itself: neither the device nor our own checks.
+pub fn is_damage(e: &io::Error) -> bool {
+    e.raw_os_error().is_none() && !e.get_ref().is_some_and(|inner| inner.is::<Told>())
+}
+
 fn no_space(path: &str, e: io::Error) -> io::Error {
     if e.to_string().contains("No space") || e.kind() == io::ErrorKind::WriteZero {
-        io::Error::other("Не вистачає місця")
+        told(tr!("Не вистачає місця", "Not enough space"))
+    } else if e.raw_os_error().is_some() {
+        e // the device failed, keep its code
     } else {
         io::Error::new(e.kind(), format!("{path}: {e}"))
     }
@@ -143,7 +166,7 @@ fn find_partition(dev: &mut dyn Device, size: u64) -> io::Result<(u64, u64)> {
             return Ok((start, len));
         }
     }
-    Err(io::Error::other("Флешка не у FAT32. Обери «Стерти й записати»"))
+    Err(told(tr!("Флешка не у FAT32. Обери «Стерти й записати»", "The stick is not FAT32. Choose “Erase and write”")))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -151,6 +174,8 @@ pub struct Changes {
     pub replaced: Vec<String>,
     pub added: Vec<String>,
     pub removed: Vec<String>,
+    /// How many files were already correct.
+    pub same: usize,
 }
 
 impl Changes {
@@ -169,29 +194,37 @@ pub fn compare(
     quick: bool,
     progress: impl FnMut(u64),
 ) -> io::Result<(Changes, Blocks)> {
-    update(dev, size, source, delete_extra, if quick { Check::Quick } else { Check::Full }, progress)
+    update(dev, size, source, if delete_extra { Extra::Delete } else { Extra::Keep }, quick, progress)
 }
 
-/// Adds the files to what is already on the stick. A file with the same name is
-/// overwritten without comparing, everything else stays. Writes nothing by itself, like `compare`.
-pub fn add(dev: &mut dyn Device, size: u64, source: &Source, progress: impl FnMut(u64)) -> io::Result<Blocks> {
-    Ok(update(dev, size, source, false, Check::Overwrite, progress)?.1)
+/// Adds the files to what is already on the stick. Identical files are skipped, a different
+/// file with the same name is overwritten, everything else stays. Writes nothing by itself, like `compare`.
+pub fn add(
+    dev: &mut dyn Device,
+    size: u64,
+    source: &Source,
+    quick: bool,
+    progress: impl FnMut(u64),
+) -> io::Result<(Changes, Blocks)> {
+    update(dev, size, source, Extra::Protect, quick, progress)
 }
 
+/// What to do with things on the stick that are not in the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Check {
-    Full,
-    Quick,
-    /// Treat every file as different.
-    Overwrite,
+enum Extra {
+    Delete,
+    /// Keep, unless they take the place of a correct file or folder.
+    Keep,
+    /// Keep always; if they are in the way, it is an error.
+    Protect,
 }
 
 fn update(
     dev: &mut dyn Device,
     size: u64,
     source: &Source,
-    delete_extra: bool,
-    check: Check,
+    extra: Extra,
+    quick: bool,
     mut progress: impl FnMut(u64),
 ) -> io::Result<(Changes, Blocks)> {
     let (start, len) = find_partition(dev, size)?;
@@ -203,7 +236,7 @@ fn update(
         {
             let root = fs.root_dir();
             clean_junk(&root)?;
-            if delete_extra {
+            if extra == Extra::Delete {
                 let known: HashSet<String> = source
                     .dirs
                     .iter()
@@ -217,8 +250,8 @@ fn update(
             for dir in &source.dirs {
                 match present.get(&key(dir)) {
                     Some(entry) if entry.is_dir() => {}
-                    Some(_) if check == Check::Overwrite => {
-                        return Err(io::Error::other(format!("На флешці вже є файл «{dir}», а треба папку")));
+                    Some(_) if extra == Extra::Protect => {
+                        return Err(told(trf!("На флешці вже є файл «{dir}», а треба папку", "The stick already has a file named “{dir}”, a folder is needed")));
                     }
                     Some(_) => {
                         root.remove(dir)?;
@@ -243,14 +276,13 @@ fn update(
                     Some(entry)
                         if entry.is_file()
                             && entry.len() == file.data.len() as u64
-                            && match check {
-                                Check::Full => same(entry.to_file(), &file.data, read)?,
-                                Check::Quick => alike(entry.to_file(), &file.data)?,
-                                Check::Overwrite => false,
-                            } => {}
+                            && if quick { alike(entry.to_file(), &file.data)? } else { same(entry.to_file(), &file.data, read)? } =>
+                    {
+                        changes.same += 1;
+                    }
                     // Clearing the folder would delete files that were promised to stay.
-                    Some(entry) if entry.is_dir() && check == Check::Overwrite => {
-                        return Err(io::Error::other(format!("На флешці вже є папка «{}», а треба файл", file.path)));
+                    Some(entry) if entry.is_dir() && extra == Extra::Protect => {
+                        return Err(told(trf!("На флешці вже є папка «{}», а треба файл", "The stick already has a folder named “{}”, a file is needed", file.path)));
                     }
                     Some(entry) => {
                         if entry.is_dir() {
@@ -394,6 +426,15 @@ fn remove_extra<T: Read + Write + Seek>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_errors_are_not_taken_for_damage() {
+        assert!(!is_damage(&no_space("a.txt", io::Error::other("No space left"))));
+        assert!(!is_damage(&no_space("a.txt", io::Error::from_raw_os_error(5))));
+        assert!(!is_damage(&build(1 << 20, "X", &Source::default()).unwrap_err()));
+        assert!(is_damage(&no_space("a.txt", io::Error::other("Invalid cluster"))));
+        assert!(is_damage(&io::Error::new(io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")));
+    }
 
     #[test]
     fn labels() {

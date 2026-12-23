@@ -42,7 +42,7 @@ pub fn open_file(dir: &Path) -> Option<PathBuf> {
     // An internal error must leave a trace too, even if the window disappears at once.
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        error(format!("Внутрішня помилка: {info}"));
+        error(trf!("Внутрішня помилка: {info}", "Internal error: {info}"));
         default(info);
     }));
     Some(path)
@@ -52,7 +52,7 @@ fn add(level: Level, text: String) {
     let time = chrono::Local::now().format("%H:%M:%S").to_string();
     let mut c = console();
     if let Some(file) = &mut c.file {
-        let mark = if level == Level::Error { "ПОМИЛКА " } else { "" };
+        let mark = if level == Level::Error { tr!("ПОМИЛКА ", "ERROR ") } else { "" };
         let _ = writeln!(file, "{time} {mark}{text}");
     }
     c.lines.push_back(Line { time, level, text });
